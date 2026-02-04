@@ -1,0 +1,65 @@
+"""Gabor filtering for ridge enhancement."""
+import numpy as np
+import scipy.ndimage
+
+
+def gabor_filter(im, orient, freq, kx=0.65, ky=0.65):
+    angleInc = 3
+    im = np.double(im)
+    rows, cols = im.shape
+    return_img = np.zeros((rows, cols))
+
+    freq_1d = freq.flatten()
+    frequency_ind = np.array(np.where(freq_1d > 0))
+    if frequency_ind.size == 0:
+        return (255 - im.astype(np.uint8))
+    non_zero_elems_in_freq = freq_1d[frequency_ind]
+    non_zero_elems_in_freq = np.double(np.round((non_zero_elems_in_freq * 100))) / 100
+    unfreq = np.unique(non_zero_elems_in_freq)
+    if unfreq.size == 0:
+        return (255 - im.astype(np.uint8))
+
+    sigma_x = 1 / unfreq * kx
+    sigma_y = 1 / unfreq * ky
+    block_size = int(np.round(3 * np.max([sigma_x, sigma_y])))
+    array = np.linspace(-block_size, block_size, (2 * block_size + 1))
+    x, y = np.meshgrid(array, array)
+    reffilter = np.exp(
+        -(((np.power(x, 2)) / (sigma_x * sigma_x) + (np.power(y, 2)) / (sigma_y * sigma_y)))
+    ) * np.cos(2 * np.pi * unfreq[0] * x)
+    filt_rows, filt_cols = reffilter.shape
+    gabor_filter_arr = np.array(np.zeros((180 // angleInc, filt_rows, filt_cols)))
+
+    for degree in range(0, 180 // angleInc):
+        rot_filt = scipy.ndimage.rotate(reffilter, -(degree * angleInc + 90), reshape=False)
+        gabor_filter_arr[degree] = rot_filt
+
+    maxorientindex = np.round(180 / angleInc)
+    orientindex = np.round(orient / np.pi * 180 / angleInc)
+    orient_rows, orient_cols = orientindex.shape
+    for i in range(orient_rows):
+        for j in range(orient_cols):
+            if orientindex[i][j] < 1:
+                orientindex[i][j] = orientindex[i][j] + maxorientindex
+            if orientindex[i][j] > maxorientindex:
+                orientindex[i][j] = orientindex[i][j] - maxorientindex
+
+    valid_row, valid_col = np.where(freq > 0)
+    finalind = np.where(
+        (valid_row > block_size) & (valid_row < rows - block_size) &
+        (valid_col > block_size) & (valid_col < cols - block_size)
+    )
+
+    for k in range(np.shape(finalind)[1]):
+        r = valid_row[finalind[0][k]]
+        c = valid_col[finalind[0][k]]
+        oi = int(min(r // 16, orient_rows - 1))
+        oj = int(min(c // 16, orient_cols - 1))
+        idx = int(orientindex[oi][oj]) - 1
+        idx = max(0, min(idx, gabor_filter_arr.shape[0] - 1))
+        img_block = im[r - block_size:r + block_size + 1, c - block_size:c + block_size + 1]
+        if img_block.shape == gabor_filter_arr[idx].shape:
+            return_img[r][c] = np.sum(img_block * gabor_filter_arr[idx])
+
+    gabor_img = 255 - np.array((return_img < 0) * 255).astype(np.uint8)
+    return gabor_img
